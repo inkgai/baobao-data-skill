@@ -1,22 +1,83 @@
 #!/usr/bin/env bash
-# 爆爆数据 /v1 只读接口的统一调用器。
-# 用法：bb.sh <path?query>    例：bb.sh '/v1/articles?platform=wx&order_by=read_num'
-# 环境变量：BAOBAO_DATA_API_KEY（兼容旧名 MONAO_API_KEY），BAOBAO_DATA_BASE（默认 https://data.inkgai.com）
+# 选题爆爆 /v1 调用器。查询：bb.sh '/v1/path?query'
+# 记录灵感：bb.sh POST /v1/topics < inspiration.json
+# BAOBAO_DATA_API_KEY（兼容 MONAO_API_KEY）；BAOBAO_DATA_REQUEST_ID 可恢复同一次查询。
 set -euo pipefail
+
+fail() {
+  printf '{"error":{"code":"%s","message":"%s"}}\n' "$1" "$2"
+  exit 2
+}
 
 KEY="${BAOBAO_DATA_API_KEY:-${MONAO_API_KEY:-}}"
 BASE="${BAOBAO_DATA_BASE:-https://data.inkgai.com}"
-
 if [ -z "$KEY" ]; then
-  echo '{"error":{"code":"NO_KEY","message":"未配置 BAOBAO_DATA_API_KEY，请到 https://sso.inkgai.com/home/apikey 获取后 export"}}'
-  exit 2
+  fail NO_KEY '未配置 BAOBAO_DATA_API_KEY，请到 https://sso.inkgai.com/home/apikey 获取后 export'
 fi
-if [ $# -ne 1 ] || [[ "$1" != /v1/* ]]; then
-  echo '{"error":{"code":"BAD_ARGS","message":"用法：bb.sh /v1/<path>?<query>"}}'
-  exit 2
+if [[ "$KEY" =~ [[:cntrl:]] ]]; then
+  fail BAD_KEY 'API Key 不得包含控制字符'
 fi
 
-# 忽略用户 curl 配置，固定 GET、不跟随重定向；保留 HTTP 错误的 JSON 供调用方判断。
-# --globoff 避免查询值中的方括号/花括号被 curl 展开成多次请求。
-curl --disable --globoff --silent --show-error --max-time 30 --get \
-  --header "X-API-KEY: $KEY" --header 'Accept: application/json' --url "${BASE%/}$1"
+METHOD=GET
+if [ "$#" -eq 1 ]; then
+  TARGET="$1"
+elif [ "$#" -eq 2 ] && [ "$1" = POST ] && [ "$2" = /v1/topics ]; then
+  METHOD=POST
+  TARGET="$2"
+else
+  fail BAD_ARGS '用法：bb.sh /v1/path?query；记录灵感：bb.sh POST /v1/topics < JSON文件'
+fi
+
+# URL 路径不接受转义、点段、反斜线或其他可改变路由/目标的字符。
+ROUTE="${TARGET%%\?*}"
+if [[ ! "$ROUTE" =~ ^/v1/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*/?$ ]] \
+  || [[ "$TARGET" =~ [[:space:][:cntrl:]] ]] || [[ "$TARGET" == *'#'* ]] || [[ "$TARGET" == *'\'* ]]; then
+  fail BAD_ARGS '仅支持安全的 /v1/ 路径；查询值须 URL 编码'
+fi
+
+# 不把 Key 发往任意环境地址。保留带端口的 loopback 地址用于本地假服务器验证。
+BASE="${BASE%/}"
+if [ "$BASE" != https://data.inkgai.com ]; then
+  if [[ "$BASE" =~ ^http://(127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})$ ]]; then
+    PORT="${BASH_REMATCH[2]}"
+    if [ "$((10#$PORT))" -lt 1 ] || [ "$((10#$PORT))" -gt 65535 ]; then
+      fail BAD_BASE '本地测试端口必须为 1–65535'
+    fi
+  else
+    fail BAD_BASE 'BAOBAO_DATA_BASE 仅允许 https://data.inkgai.com 或带端口的本地 loopback HTTP 地址'
+  fi
+fi
+
+CURL_ARGS=(--disable --globoff --silent --show-error --max-time 30 --retry 0
+  --proto '=http,https' --noproxy 'localhost,127.0.0.1,::1'
+  --header "X-API-KEY: $KEY" --header 'Accept: application/json')
+
+if [ "$METHOD" = POST ]; then
+  if ! command -v jq >/dev/null 2>&1; then
+    fail MISSING_DEPENDENCY '记录灵感需要 jq 验证 JSON'
+  fi
+  BODY=$(cat)
+  if ! printf '%s' "$BODY" | jq -e -s '
+    length == 1 and (.[0] |
+      type == "object" and ((keys - ["body", "tags"]) | length == 0) and
+      (.body | type == "string" and length >= 1 and length <= 30000) and
+      (if has("tags") then
+        (.tags | type == "array" and length <= 30 and all(.[]; type == "string"))
+       else true end))
+  ' >/dev/null 2>&1; then
+    fail BAD_BODY '只接受一份 JSON 对象，含必填 body 字符串和可选 tags 字符串数组'
+  fi
+  printf '%s' "$BODY" | curl "${CURL_ARGS[@]}" --request POST \
+    --header 'Content-Type: application/json' --data-binary @- --url "$BASE$TARGET"
+else
+  REQUEST_ID="${BAOBAO_DATA_REQUEST_ID:-}"
+  if [ -z "$REQUEST_ID" ]; then
+    REQUEST_ID=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  fi
+  if [[ ! "$REQUEST_ID" =~ ^[A-Za-z0-9_-]{8,128}$ ]]; then
+    fail BAD_ARGS 'BAOBAO_DATA_REQUEST_ID 须为 8–128 位 ASCII 字母、数字、下划线或短横线'
+  fi
+  # 记录非密钥的请求编号；结果未知时，可人工用同一编号和同一路径恢复，绝不自动重试。
+  printf 'Idempotency-Key: %s\n' "$REQUEST_ID" >&2
+  curl "${CURL_ARGS[@]}" --get --header "Idempotency-Key: $REQUEST_ID" --url "$BASE$TARGET"
+fi

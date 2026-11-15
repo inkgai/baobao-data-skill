@@ -1,6 +1,6 @@
 # 小红书爆款笔记与榜单快照
 
-接口：`GET /v1/xhs/viral-notes`、`GET /v1/xhs/viral-notes/:id`。SSO key 需要 `posts:read`；开放 API 要求有效会员（管理员豁免）。只读取已保存的榜单，不触发新的采集。
+接口：`GET /v1/xhs/viral-notes`、`GET /v1/xhs/viral-notes/:id`。SSO key 需要 `posts:read`；有效会员和管理员免按次费；非会员每个成功查询请求扣 0.2 墨豆，与条数无关。只读取已保存的榜单，不触发新的采集。
 
 ## 列表查询
 
@@ -11,9 +11,10 @@
 | `rank_date` | 有效 `YYYY-MM-DD` 榜单日期；不是笔记发布时间。不支持 `from/to/since` 日期范围参数 |
 | `collection_slot` | `06`、`18`、`bf`；通常省略，复现某条快照时沿用返回值 |
 | `category` | 下方 25 个中文名称之一，须 URL 编码；省略表示合并所有分类后按笔记去重 |
-| `q` | 最长 128 字符；标题、简介、作者名的子串匹配，忽略大小写；不是全文或相关度检索 |
+| `q` | 最长 128 字符；默认匹配标题、简介、作者名，忽略大小写；不是全文或相关度检索 |
+| `search_field` | 省略保留上述语义；`title` 只匹配标题，仍是子串包含匹配，不是完全相等 |
 | `order_by` | `interactive`（默认，本期新增互动）、`favorite`（本期新增收藏）、`like`（本期新增点赞）、`source`（来源顺序） |
-| `page` / `page_size` | 默认 1 / 20；每页最多 100。受会员、限流及翻页深度限制，`PAGE_TOO_DEEP` 时缩小范围 |
+| `page` / `page_size` | 默认 1 / 20；每页最多 100。受限流及翻页深度限制，每页是独立查询请求，`PAGE_TOO_DEEP` 时缩小范围 |
 
 未指定日期时，选最新存在成功分类的榜单日期；该日默认使用有数据的最近轮次，同日优先级 `18` → `06` → `bf`。只有空榜或待处理批次时可能返回空数据及相应状态，以实际响应为准。显式指定的日期或轮次没有数据时，不会自动切到别的日期或轮次。
 
@@ -25,6 +26,9 @@
 category=$(jq -rn --arg v '数码科技' '$v|@uri')
 q=$(jq -rn --arg v 'AI' '$v|@uri')
 "$S" "/v1/xhs/viral-notes?category=$category&q=$q&order_by=favorite&page_size=20"
+
+# 纯标题查询，不召回仅简介或作者名命中的笔记
+"$S" "/v1/xhs/viral-notes?q=$q&search_field=title&order_by=favorite&page_size=10"
 
 # 指定榜单日期；日期仅为格式示例，查询前可查看 meta.available_dates
 "$S" '/v1/xhs/viral-notes?rank_date=2026-10-13&order_by=like&page_size=20'
