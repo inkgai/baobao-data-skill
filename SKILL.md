@@ -21,11 +21,13 @@ S=./scripts/bb.sh
 
 不要让用户把 key 贴进对话，也不要把 key 拼进 URL。
 
-Skill / 开放 `/v1/*` API 在服务端启用按量后：有效会员和管理员免按次费；非会员每个成功查询请求扣 **0.2 墨豆**，与返回条数无关，空结果也属于成功查询。列表、详情、筛选配置和每页查询都是独立请求；记录灵感不扣查询费。鉴权、参数、限流或业务查询错误不扣查询费；网络中断或 `BILLING_UNAVAILABLE` 可能意味着扣费回执未知，不能据此认定未扣款。网页、小程序仍按各自原有规则。
+Skill / 开放 `/v1/*` API：有效选题爆爆会员和管理员沿用原权益、免按次费。其他用户仅在**当前有效铁粉圈资格、个人按量开关开启、已主动确认当前知情协议**都满足时，可每个成功 GET / HEAD 请求付 **0.02 墨豆**，与返回条数无关，空结果也计费；列表、详情、筛选配置和每页查询分别计费。开关默认关闭，网页「个人设置」或[墨豆钱包](https://data.inkgai.com/wallet)可管理，Web 与 Skill/API 共用；首次由用户主动阅读并勾选[知情协议](https://data.inkgai.com/metered-query-agreement)，Agent 不代替接受协议或擅自开启扣费。非铁粉圈用户引导开会员或加入铁粉圈。
+
+`GET /v1/metered-query/settings` 可免费查看本人开关、当前协议和资格；不要为验证 Key 发送收费查询。设置写入必须基于用户明确操作，不能因普通内容查询请求自动开启。网页爆文库第 1 页限 20 条、选题中心第 1 页限 12 条免费，更多列表内容由会员或已开启的按量访问提供；小程序原生会员规则保持。`POST /v1/topics` 记录灵感不扣查询费。鉴权、参数、限流或业务查询错误不扣费；超时或 `BILLING_UNAVAILABLE` 可能意味着回执未知，不能认定未扣款。关闭后停止新的按量准入和非会员按量内容展示，已提交请求仍可能完成结算；历史消费记录保留。
 
 公众号、头条和小红书查询需要 `posts:read`，个人灵感/收藏及订阅查询需要 `feed:read`，公共选题/账号精选库/搜索/热榜需要 `search:read`，记录灵感需要 `topics:write`。这些 scope 由本应用固定映射，SSO 不提供逐 Key 权限选择，不要求用户手动配置 scope。GET 对应的 HEAD 也受同一权限和计费规则约束。
 
-向用户说明非会员按请求计费，按任务需要控制查询次数；不要为验证 Key 或会员另发测试查询，也不要自动重试收费查询。网络超时或支付结果未知时保留请求编号并报告；写灵感失败或超时也不自动重发，以免重复记录。
+向用户说明符合资格且已主动开启的非会员按请求计费，按任务需要控制查询次数；不要为验证 Key 或会员另发测试查询，也不要自动重试收费查询。网络超时或支付结果未知时保留请求编号并报告；写灵感失败或超时也不自动重发，以免重复记录。
 
 普通用户响应不含文章全文（包括会员）；`has_content=true` 只说明库中存在正文，不表示 API 会返回。小红书详情本身只含简介与榜单快照，任何身份都没有笔记全文。
 
@@ -37,7 +39,7 @@ Skill / 开放 `/v1/*` API 在服务端启用按量后：有效会员和管理�
 
 [统一钱包充值入口](https://www.inkgai.com/account/wallet)：**仅铁粉圈成员支持墨豆充值**，最终资格由统一钱包核验。选题爆爆会员与铁粉圈成员资格分别核验；需要了解圈子时可打开 [墨云铁粉圈](https://circle.inkgai.com/c/moyun)。充值或开通会员由用户自行决定，不自动下单、充值或付款。
 
-遇到 `INSUFFICIENT_BEANS` 时给出钱包及充值链接，并说明充值限制。充值后如需恢复原查询，仍使用原 Idempotency-Key 和完全相同的路径、参数；不擅自创建另一笔查询补扣。
+遇到 `INSUFFICIENT_BEANS` 时给出钱包及充值链接，并说明充值限制。充值后如需恢复当前价格的原查询，仍使用原 Idempotency-Key 和完全相同的路径、参数。旧 0.2 墨豆待确认订单仅核对原回执，不会按旧高价再次提交；遇到 QUERY_PRICE_CHANGED 由用户确认后另发新价格查询，遇到 BILLING_REVIEW_REQUIRED 保留原编号等待核验。
 
 ## 按用户意图选查询
 
@@ -169,7 +171,10 @@ $S '/v1/articles/12345'         # 单篇爆文详情，正文受权限限制
 | `NO_KEY` | 按上面「鉴权」引导用户配置 |
 | 401 `UNAUTHORIZED` | key 无效或缺失，让用户到 SSO 检查 key |
 | 403 `INSUFFICIENT_SCOPE` / `FORBIDDEN` | 应用能力映射或账号状态不允许此操作；确认 Key 有效，持续报错时由服务方核查，不引导逐 Key 配置权限 |
-| 403 `MEMBERSHIP_REQUIRED` | 服务端尚未启用按量或旧部署仍要求会员；提示开通 https://data.inkgai.com/membership 或等待新服务，不绕过门禁 |
+| 403 `MEMBERSHIP_REQUIRED` / `METERED_CIRCLE_REQUIRED` | 提示开通 https://data.inkgai.com/membership 或加入 https://circle.inkgai.com/c/moyun；只有当前铁粉圈成员可以按量使用 |
+| 403 `METERED_ACCESS_REVOKED` | 按量关闭、尚未开启或协议需要更新；引导用户到个人设置自行确认，不代替接受协议或开启 |
+| 503 `METERED_ELIGIBILITY_UNAVAILABLE` | 资格暂不可核验，不重试收费查询或改用旧资格 |
+| 409 `QUERY_PRICE_CHANGED` / 503 `BILLING_REVIEW_REQUIRED` | 保留旧请求编号和消费记录；前者须用户确认后发新价查询，后者等原扣费核验，不自动换新编号 |
 | 402 `INSUFFICIENT_BEANS` | 查看 https://data.inkgai.com/wallet 的余额和消费记录；https://www.inkgai.com/account/wallet 仅铁粉圈成员支持墨豆充值。也可按需开通选题爆爆会员；不循环重试，恢复原查询沿用原编号 |
 | 400 `BAD_QUERY` / `BAD_INPUT` / `BAD_BODY` / `UNSUPPORTED_LOW_FANS_PLATFORM` | 参数错，看 message 改 |
 | 400 `PAGE_TOO_DEEP` | 用日期、分类或关键词缩小范围，不继续加页码 |
