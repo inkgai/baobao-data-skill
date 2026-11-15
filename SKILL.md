@@ -31,6 +31,14 @@ Skill / 开放 `/v1/*` API 在服务端启用按量后：有效会员和管理�
 
 **中文参数必须先 URL 编码**：`q=$(jq -rn --arg v 'AI 创业' '$v|@uri')`。
 
+## 墨豆余额、消费记录与充值
+
+让用户登录同一个 SSO 账号，打开 [墨豆钱包](https://data.inkgai.com/wallet)，查看真实余额和本人的查询消费记录。只有已确认的记录算作已扣费；待确认不能当作未扣款。查看网页钱包不需要额外发送收费查询来验证 Key。
+
+[统一钱包充值入口](https://www.inkgai.com/account/wallet)：**仅铁粉圈成员支持墨豆充值**，最终资格由统一钱包核验。选题爆爆会员与铁粉圈成员资格分别核验；需要了解圈子时可打开 [墨云铁粉圈](https://circle.inkgai.com/c/moyun)。充值或开通会员由用户自行决定，不自动下单、充值或付款。
+
+遇到 `INSUFFICIENT_BEANS` 时给出钱包及充值链接，并说明充值限制。充值后如需恢复原查询，仍使用原 Idempotency-Key 和完全相同的路径、参数；不擅自创建另一笔查询补扣。
+
 ## 按用户意图选查询
 
 | 用户想要 | 接口 |
@@ -162,7 +170,7 @@ $S '/v1/articles/12345'         # 单篇爆文详情，正文受权限限制
 | 401 `UNAUTHORIZED` | key 无效或缺失，让用户到 SSO 检查 key |
 | 403 `INSUFFICIENT_SCOPE` / `FORBIDDEN` | 应用能力映射或账号状态不允许此操作；确认 Key 有效，持续报错时由服务方核查，不引导逐 Key 配置权限 |
 | 403 `MEMBERSHIP_REQUIRED` | 服务端尚未启用按量或旧部署仍要求会员；提示开通 https://data.inkgai.com/membership 或等待新服务，不绕过门禁 |
-| 402 `INSUFFICIENT_BEANS` | 墨豆不足；引导充值或开通会员：https://data.inkgai.com/membership，不循环重试 |
+| 402 `INSUFFICIENT_BEANS` | 查看 https://data.inkgai.com/wallet 的余额和消费记录；https://www.inkgai.com/account/wallet 仅铁粉圈成员支持墨豆充值。也可按需开通选题爆爆会员；不循环重试，恢复原查询沿用原编号 |
 | 400 `BAD_QUERY` / `BAD_INPUT` / `BAD_BODY` / `UNSUPPORTED_LOW_FANS_PLATFORM` | 参数错，看 message 改 |
 | 400 `PAGE_TOO_DEEP` | 用日期、分类或关键词缩小范围，不继续加页码 |
 | 413 `QUERY_RESPONSE_TOO_LARGE` | 响应过大，支付前拒绝且不扣费；缩小 `page_size` 后使用新请求编号查询，原 URL 不变重试无法解决 |
