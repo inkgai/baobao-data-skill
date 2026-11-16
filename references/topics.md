@@ -50,13 +50,13 @@ q=$(jq -rn --arg v 'AI 创业' '$v|@uri')
 | `platform` | `wx` / `toutiao` / `xhs` |
 | `page` / `page_size` | 默认 1 / 20；每页最多 100 |
 
-列表返回 `data` 与 `meta.total/page/page_size/counts/trash_total`。记录含 `kind`、`body`、`tags`、`title`、`angle`、`notes`、`status`、`platform`、评分与时间等。灵感优先展示 `body`；旧记录可能需要结合 `title/angle/notes`。收藏来源包括 `source_title/url/nickname/read_num` 等；小红书没有阅读量，不能把占位值当真实阅读数。
+列表返回 `data` 与 `meta.total/page/page_size/counts/trash_total`。记录含 `id`、`version`、`kind`、`body`、`tags`、`title`、`angle`、`notes`、`status`、`platform`、评分与时间等。灵感优先展示 `body`；旧记录可能需要结合 `title/angle/notes`。收藏来源包括 `source_title/url/nickname/read_num` 等；小红书没有阅读量，不能把占位值当真实阅读数。
 
-`GET /v1/topics/:id` 查自己的详情；`GET /v1/topics/tags?kind=inspiration` 查自己的标签，可加 `archive=active|archived`。无需为了确认刚保存成功而再查一次，直接使用 POST 返回值。
+`GET /v1/topics/:id` 查自己的详情；`GET /v1/topics/tags?kind=inspiration` 查自己的标签，可加 `archive=active|archived`。无需为了确认刚保存或修改成功而再查一次，直接使用 POST / PATCH 返回值及其中的新 `version`。
 
 ## 记录灵感：POST /v1/topics
 
-仅在用户要求保存想法或已授权记录时调用，需要 `topics:write`。不把普通查找素材的请求扩大为写入。写灵感不扣查询费。
+仅在用户要求保存想法或已授权记录时调用，需要 `topics:write`。不把普通查找素材的请求扩大为写入。记录、修改灵感均不扣查询费，无需会员或开启按量查询；GET 查询仍遵循原计费规则。
 
 JSON 仅接受 `body` 和可选的 `tags`：
 
@@ -72,6 +72,34 @@ jq -n --arg body '从用户评论反推选题：对比 AI 工具入门前后的�
   '{body: $body, tags: ["AI", "选题"]}' | "$S" POST /v1/topics
 ```
 
-脚本只允许这个精确 POST 路径，不允许 query、子路径或其他方法；需要 jq 检查 JSON 对象、字段白名单和基础类型，完整内容校验由服务端完成。成功返回 201 `{data: {...}}`，展示已保存的 `id`、正文摘要和标签。
+脚本只允许这个精确 POST 路径，不允许 query 或子路径；需要 jq 检查 JSON 对象、字段白名单和基础类型，完整内容校验由服务端完成。成功返回 201 `{data: {...}}`，保留 `id` 与 `version`，展示已保存的正文摘要和标签。
 
-不要自动重试写入。若网络中断、超时或结果未知，说明保存结果未确认；按用户要求查询灵感库核对后再决定是否重录。修改、删除、图片、收藏写入等操作去 [选题爆爆网页](https://data.inkgai.com/topics)。
+不要自动重试写入。若网络中断、超时或结果未知，说明保存结果未确认；按用户要求查询灵感库核对后再决定是否重录。
+
+## 修改灵感：PATCH /v1/topics/:id
+
+仅在用户明确要求修改或已授权修改时调用，需要 `topics:write`。只可修改 API Key 本人名下、未删除的 `inspiration`，不接受指定 `user_id`；管理员也不能用此接口修改他人记录。
+
+先确定唯一记录 `id` 和当前 `version`，优先复用已有列表、POST 或 PATCH 返回值。记录指代不明确时先澄清；缺少版本时才按需 `GET /v1/topics/:id`，该详情查询遵循原查询权限与计费规则。不能为了免费写入而省略版本，也不为确认写入成功追加查询。
+
+JSON 严格只接受 `body`、`tags`、`version`：
+
+- `version` 必填，为当前正安全整数（1–9007199254740991）。路径中的 `id` 也必须在同一范围，不能有前导零、query、尾斜线或其他子路径。
+- `body` 与 `tags` 至少提供一个。`body` 如提供，为 1–30000 字符，去掉可识别的 `#标签` 后仍须有正文；它会**全量替换正文**，标题随正文首个非空行派生。用户仅修改某句或某段时，在现有完整正文上应用修改，保留其余内容；缺少原正文时按需查详情，不能只提交片段。
+- `tags` 如提供，按记录灵感时相同的标签规则校验。省略 `tags` 会保留原标签，`[]` 清空；修改正文不会自动从新正文的 `#标签` 提取标签。
+- 不传 `title`、`kind`、状态、评分、删除、图片、关联素材或其他字段，不修改收藏素材。
+
+```bash
+# 已确认本人灵感 id=123、当前 version=4；替换完整正文并保留原标签
+jq -n --arg body '修改后的标题
+保留的原有段落。
+按用户要求修改的完整段落。' --argjson version 4 \
+  '{version: $version, body: $body}' | "$S" PATCH /v1/topics/123
+
+# 使用上次成功返回的新 version=5，仅清空标签，正文不变
+printf '%s' '{"version":5,"tags":[]}' | "$S" PATCH /v1/topics/123
+```
+
+成功返回 200 `{data: {...}}`，保留新 `version`，向用户说明已修改的正文或标签。`bb.sh` 原样传输 stdin JSON，不跟随重定向、不自动重试；POST / PATCH 均不生成收费查询的 Idempotency-Key。
+
+409 `TOPIC_VERSION_CONFLICT` 表示已有较新版本，先核对最新正文、标签和版本，再按用户要求判断如何修改；不要只换成新版本盲目重试。缺少最新内容时按需 GET，遵循查询计费规则。网络中断、超时或结果未知时不自动重发，先说明结果未确认，再按用户要求查询核对。400 `BAD_BODY` 等参数错误按服务端 message 修正；404 `NOT_FOUND` 不假定记录可编辑。405 `METHOD_NOT_ALLOWED` 表示方法或路径超出开放范围。收藏、状态、评分、删除、图片和关联素材写入去 [选题爆爆网页](https://data.inkgai.com/topics)。

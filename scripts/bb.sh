@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 选题爆爆 /v1 调用器。查询：bb.sh '/v1/path?query'
 # 记录灵感：bb.sh POST /v1/topics < inspiration.json
+# 修改灵感：bb.sh PATCH /v1/topics/123 < inspiration-edit.json
 # BAOBAO_DATA_API_KEY（兼容 MONAO_API_KEY）；BAOBAO_DATA_REQUEST_ID 可恢复同一次查询。
 set -euo pipefail
 
@@ -24,8 +25,12 @@ if [ "$#" -eq 1 ]; then
 elif [ "$#" -eq 2 ] && [ "$1" = POST ] && [ "$2" = /v1/topics ]; then
   METHOD=POST
   TARGET="$2"
+elif [ "$#" -eq 2 ] && [ "$1" = PATCH ] && [[ "$2" =~ ^/v1/topics/([1-9][0-9]{0,15})$ ]] \
+  && [ "${BASH_REMATCH[1]}" -le 9007199254740991 ]; then
+  METHOD=PATCH
+  TARGET="$2"
 else
-  fail BAD_ARGS '用法：bb.sh /v1/path?query；记录灵感：bb.sh POST /v1/topics < JSON文件'
+  fail BAD_ARGS '用法：bb.sh /v1/path?query；记录灵感：bb.sh POST /v1/topics；修改灵感：bb.sh PATCH /v1/topics/正整数；写入 JSON 由 stdin 提供'
 fi
 
 # URL 路径不接受转义、点段、反斜线或其他可改变路由/目标的字符。
@@ -52,22 +57,44 @@ CURL_ARGS=(--disable --globoff --silent --show-error --max-time 30 --retry 0
   --proto '=http,https' --noproxy 'localhost,127.0.0.1,::1'
   --header "X-API-KEY: $KEY" --header 'Accept: application/json')
 
-if [ "$METHOD" = POST ]; then
+if [ "$METHOD" = POST ] || [ "$METHOD" = PATCH ]; then
   if ! command -v jq >/dev/null 2>&1; then
-    fail MISSING_DEPENDENCY '记录灵感需要 jq 验证 JSON'
+    fail MISSING_DEPENDENCY '记录或修改灵感需要 jq 验证 JSON'
   fi
-  BODY=$(cat)
-  if ! printf '%s' "$BODY" | jq -e -s '
+  # 读到 EOF 保留所有换行；原始 NUL 不是合法 JSON，拒绝以免被 Bash 静默丢弃。
+  BODY=
+  if IFS= read -r -d '' BODY; then
+    fail BAD_BODY 'JSON 不得包含原始 NUL 字节'
+  fi
+  if [ "$METHOD" = POST ]; then
+    VALIDATOR='
     length == 1 and (.[0] |
       type == "object" and ((keys - ["body", "tags"]) | length == 0) and
       (.body | type == "string" and length >= 1 and length <= 30000) and
       (if has("tags") then
         (.tags | type == "array" and length <= 30 and all(.[]; type == "string"))
        else true end))
-  ' >/dev/null 2>&1; then
-    fail BAD_BODY '只接受一份 JSON 对象，含必填 body 字符串和可选 tags 字符串数组'
+    '
+    BODY_ERROR='只接受一份 JSON 对象，含必填 body 字符串和可选 tags 字符串数组'
+  else
+    VALIDATOR='
+    length == 1 and (.[0] |
+      type == "object" and ((keys - ["body", "tags", "version"]) | length == 0) and
+      (.version | type == "number" and . >= 1 and . <= 9007199254740991 and floor == .) and
+      (has("body") or has("tags")) and
+      (if has("body") then
+        (.body | type == "string" and length >= 1 and length <= 30000)
+       else true end) and
+      (if has("tags") then
+        (.tags | type == "array" and length <= 30 and all(.[]; type == "string"))
+       else true end))
+    '
+    BODY_ERROR='只接受一份 JSON 对象，含必填正安全整数 version，以及 body 字符串或 tags 字符串数组中的至少一个'
   fi
-  printf '%s' "$BODY" | curl "${CURL_ARGS[@]}" --request POST \
+  if ! printf '%s' "$BODY" | jq -e -s "$VALIDATOR" >/dev/null 2>&1; then
+    fail BAD_BODY "$BODY_ERROR"
+  fi
+  printf '%s' "$BODY" | curl "${CURL_ARGS[@]}" --request "$METHOD" \
     --header 'Content-Type: application/json' --data-binary @- --url "$BASE$TARGET"
 else
   REQUEST_ID="${BAOBAO_DATA_REQUEST_ID:-}"

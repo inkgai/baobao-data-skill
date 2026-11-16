@@ -1,11 +1,11 @@
 ---
 name: baobao-data-skill
-description: 查询选题爆爆（data.inkgai.com）的公众号、头条号、小红书爆文与纯标题匹配、公共选题、热点、账号精选库、个人灵感和收藏；按用户要求记录灵感。用于找选题素材、看榜单、找参考账号或保存想法，无需用户明确提到 API。写文章或修改订阅、收藏不属于此技能。
+description: 查询选题爆爆（data.inkgai.com）的公众号、头条号、小红书爆文与纯标题匹配、公共选题、热点、账号精选库、个人灵感和收藏；按用户要求记录或修改个人灵感的正文与标签。用于找选题素材、看榜单、找参考账号或保存、修改想法，无需用户明确提到 API。写文章或修改订阅、收藏不属于此技能。
 ---
 
 # 选题爆爆 · 选题素材
 
-查询使用 GET，记录灵感仅使用 `POST /v1/topics`，统一用 `scripts/bb.sh` 调用。以下命令从当前 Skill 的安装目录执行（即本 `SKILL.md` 所在目录），不要假定固定的工具或安装路径：
+查询使用 GET，记录灵感用 `POST /v1/topics`，修改本人灵感的正文或标签用 `PATCH /v1/topics/:id`。写入前先读 [灵感记录与修改](references/topics.md)，统一用 `scripts/bb.sh` 调用。以下命令从当前 Skill 的安装目录执行（即本 `SKILL.md` 所在目录），不要假定固定的工具或安装路径：
 
 ```bash
 S=./scripts/bb.sh
@@ -23,11 +23,11 @@ S=./scripts/bb.sh
 
 Skill / 开放 `/v1/*` API：有效选题爆爆会员和管理员沿用原权益、免按次费。其他用户仅在**当前有效铁粉圈资格、个人按量开关开启、已主动确认当前知情协议**都满足时，可每个成功 GET / HEAD 请求付 **0.2 墨豆/请求（折合0.02元/请求）**，与返回条数无关，空结果也计费；列表、详情、筛选配置和每页查询分别计费。开关默认关闭，网页「个人设置」或[墨豆钱包](https://data.inkgai.com/wallet)可管理，Web 与 Skill/API 共用；首次由用户主动阅读并勾选[知情协议](https://data.inkgai.com/metered-query-agreement)，Agent 不代替接受协议或擅自开启扣费。非铁粉圈用户引导开会员或加入铁粉圈。
 
-`GET /v1/metered-query/settings` 可免费查看本人开关、当前协议和资格；不要为验证 Key 发送收费查询。设置写入必须基于用户明确操作，不能因普通内容查询请求自动开启。网页爆文库第 1 页限 20 条、选题中心第 1 页限 12 条免费，更多列表内容由会员或已开启的按量访问提供；小程序原生会员规则保持。`POST /v1/topics` 记录灵感不扣查询费。鉴权、参数、限流或业务查询错误不扣费；超时或 `BILLING_UNAVAILABLE` 可能意味着回执未知，不能认定未扣款。关闭后停止新的按量准入和非会员按量内容展示，已提交请求仍可能完成结算；历史消费记录保留。
+`GET /v1/metered-query/settings` 可免费查看本人开关、当前协议和资格；不要为验证 Key 发送收费查询。设置写入必须基于用户明确操作，不能因普通内容查询请求自动开启。网页爆文库第 1 页限 20 条、选题中心第 1 页限 12 条免费，更多列表内容由会员或已开启的按量访问提供；小程序原生会员规则保持。`POST /v1/topics` 记录灵感、`PATCH /v1/topics/:id` 修改灵感均不扣查询费，无需会员或开启按量查询；修改前按需 GET 详情仍遵循查询计费规则。鉴权、参数、限流或业务查询错误不扣费；超时或 `BILLING_UNAVAILABLE` 可能意味着回执未知，不能认定未扣款。关闭后停止新的按量准入和非会员按量内容展示，已提交请求仍可能完成结算；历史消费记录保留。
 
-公众号、头条和小红书查询需要 `posts:read`，个人灵感/收藏及订阅查询需要 `feed:read`，公共选题/账号精选库/搜索/热榜需要 `search:read`，记录灵感需要 `topics:write`。这些 scope 由本应用固定映射，SSO 不提供逐 Key 权限选择，不要求用户手动配置 scope。GET 对应的 HEAD 也受同一权限和计费规则约束。
+公众号、头条和小红书查询需要 `posts:read`，个人灵感/收藏及订阅查询需要 `feed:read`，公共选题/账号精选库/搜索/热榜需要 `search:read`，记录或修改灵感需要 `topics:write`。这些 scope 由本应用固定映射，SSO 不提供逐 Key 权限选择，不要求用户手动配置 scope。GET 对应的 HEAD 也受同一权限和计费规则约束。
 
-向用户说明符合资格且已主动开启的非会员按请求计费，按任务需要控制查询次数；不要为验证 Key 或会员另发测试查询，也不要自动重试收费查询。网络超时或支付结果未知时保留请求编号并报告；写灵感失败或超时也不自动重发，以免重复记录。
+向用户说明符合资格且已主动开启的非会员按请求计费，按任务需要控制查询次数；不要为验证 Key 或会员另发测试查询，也不要自动重试收费查询。网络超时或支付结果未知时保留请求编号并报告；记录或修改灵感失败、超时也不自动重发，先核对实际内容。
 
 普通用户响应不含文章全文（包括会员）；`has_content=true` 只说明库中存在正文，不表示 API 会返回。小红书详情本身只含简介与榜单快照，任何身份都没有笔记全文。
 
@@ -57,6 +57,7 @@ Skill / 开放 `/v1/*` API：有效选题爆爆会员和管理员沿用原权益
 | 热点热榜 | `/v1/hot-rank/overview`、`/v1/hot-rank?channel_id=` |
 | 我的灵感 / 我的收藏 | `/v1/topics?kind=inspiration` / `?kind=material`，见 [选题与个人素材](references/topics.md) |
 | 记录用户的灵感 | `POST /v1/topics`，先读 [灵感记录与查询](references/topics.md) |
+| 修改本人灵感的正文或标签 | `PATCH /v1/topics/:id`，先确定唯一 id 与当前 version，见 [灵感修改](references/topics.md) |
 | 公众号/头条文章详情 | `/v1/posts?ids=…`（批量）、`/v1/articles/:id`；正文受权限限制 |
 
 ### 1 + 2. 爆文库：`/v1/articles`
@@ -125,7 +126,7 @@ $S "/v1/hot-rank/trend?channel_id=1&hours=24&title=$(jq -rn --arg v '某热搜' 
 
 ### 公共选题、个人灵感与收藏
 
-公共选题用 `/v1/topic-center`；自己的灵感和收藏用 `/v1/topics`，通过 `kind=inspiration` 或 `kind=material` 区分。记录灵感只支持精确的 `POST /v1/topics`，不开放收藏写入、状态修改或删除。
+公共选题用 `/v1/topic-center`；自己的灵感和收藏用 `/v1/topics`，通过 `kind=inspiration` 或 `kind=material` 区分。记录用精确的 `POST /v1/topics`，修改本人未删除灵感的正文或标签用 `PATCH /v1/topics/:id`。修改必须携带当前 `version`；正文全量替换，省略 `tags` 保留原标签，`[]` 清空。用户只改部分内容时基于现有正文修改，保留其余内容。不开放收藏、状态、评分、图片、关联素材或删除写入。
 
 参数、返回字段和安全写入示例见 [references/topics.md](references/topics.md)。
 
@@ -164,7 +165,7 @@ $S '/v1/articles/12345'         # 单篇爆文详情，正文受权限限制
 
 查询会自动生成 `Idempotency-Key`，并把编号输出到 stderr，正文仍是原始 JSON。要人工恢复结果未知的同一次查询，必须设置 `BAOBAO_DATA_REQUEST_ID` 为原编号，并使用完全相同的路径和查询参数；服务端可返回原响应而不重复扣费。同编号不能用于不同查询。不要把这个恢复机制当作自动重试。
 
-`BAOBAO_DATA_BASE` 只允许正式站 `https://data.inkgai.com` 或带端口的本地 loopback HTTP 测试地址；不允许任意站点、用户信息、额外路径或查询串，避免转发 Key。脚本仅接受安全的 `/v1/…` 路径；POST 的路径与 JSON 字段另有限制。
+`BAOBAO_DATA_BASE` 只允许正式站 `https://data.inkgai.com` 或带端口的本地 loopback HTTP 测试地址；不允许任意站点、用户信息、额外路径或查询串，避免转发 Key。脚本仅接受安全的 `/v1/…` 路径；POST / PATCH 的路径与 JSON 字段另有限制，均不生成收费查询请求编号。
 
 | 状态码 / code | 处理 |
 |---|---|
@@ -180,8 +181,9 @@ $S '/v1/articles/12345'         # 单篇爆文详情，正文受权限限制
 | 400 `PAGE_TOO_DEEP` | 用日期、分类或关键词缩小范围，不继续加页码 |
 | 413 `QUERY_RESPONSE_TOO_LARGE` | 响应过大，支付前拒绝且不扣费；缩小 `page_size` 后使用新请求编号查询，原 URL 不变重试无法解决 |
 | 404 `NOT_FOUND` | 跳过这条 |
+| 409 `TOPIC_VERSION_CONFLICT` | 先核对最新正文、标签与 version，重新判断用户要求，不盲目重试覆盖；需要 GET 时遵循查询计费规则 |
 | 404 `Route GET:/v1/... not found` | 服务端还没部署这个接口，告诉用户 |
-| 405 `METHOD_NOT_ALLOWED` | 只允许查询和记录灵感；收藏写入、修改、删除去网页操作 |
+| 405 `METHOD_NOT_ALLOWED` | 仅开放查询、精确 POST 记录灵感和 PATCH 修改本人灵感正文/标签；收藏、状态、评分、删除等去网页操作 |
 | 428 `IDEMPOTENCY_KEY_REQUIRED` / 400 `INVALID_IDEMPOTENCY_KEY` | 使用脚本生成的请求编号，或修正固定编号为 8–128 位 ASCII 字母、数字、下划线或短横线 |
 | 409 `IDEMPOTENCY_CONFLICT` / `QUERY_IN_PROGRESS` | 编号被其他查询占用或正在处理；保留原编号和查询，不自动重发 |
 | 429 / 503（含 `BILLING_UNAVAILABLE`） | 保留错误及请求标识，尊重 Retry-After；不自动重试，支付结果未知时先核查记录 |
