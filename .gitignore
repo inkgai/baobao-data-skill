@@ -1,0 +1,17 @@
+
+# BEGIN INKOPC-GIT-STANDARD
+.DS_Store
+.env
+.env.local
+.env.prod
+.env.production
+.secrets/
+*.bak
+*.backup
+*.save
+*.orig
+*.pem
+*.p12
+*.pfx
+*.key
+# END INKOPC-GIT-STANDARD
