@@ -1,6 +1,6 @@
 # 小红书爆款笔记与榜单快照
 
-接口：`GET /v1/xhs/viral-notes`、`GET /v1/xhs/viral-notes/:id`。SSO key 需要 `posts:read`；有效会员和管理员免按次费；其他用户仅当前铁粉圈成员可在个人设置主动开启并首次确认知情协议后，每个成功查询请求扣 0.2 墨豆/请求（折合0.02元/请求），与条数无关。只读取已保存的榜单，不触发新的采集。
+接口：推荐使用 7 大高频场景 `POST /v1/scenarios/xhs-viral`（MCP 工具 `get_xhs_viral_notes`，每次 1 通用积分，存量有效爆爆会员自动免扣），或存量兼容接口 `GET /v1/xhs/viral-notes`、`GET /v1/xhs/viral-notes/:id`。只读取已保存的早晚榜单快照，不触发新的实时采集。
 
 ## 列表查询
 

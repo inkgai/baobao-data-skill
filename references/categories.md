@@ -6,7 +6,7 @@
 
 | code | 名称 |
 |---|---|
-| `xiaolvshu` | 小绿书 |
+| `xiaolvshu` | 贴图 |
 | `yuer` | 育儿 |
 | `keji` | 科技 |
 | `tiyu` | 体育健身 |
