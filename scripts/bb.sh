@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# 选题爆爆 /v1 调用器。查询：bb.sh '/v1/path?query'
-# 记录灵感：bb.sh POST /v1/topics < inspiration.json
-# 修改灵感：bb.sh PATCH /v1/topics/123 < inspiration-edit.json
-# BAOBAO_DATA_API_KEY（兼容 MONAO_API_KEY）；BAOBAO_DATA_REQUEST_ID 可恢复同一次查询。
+# 爆爆数据 Agent Skill 安全调用器 (bb.sh V2)
+# - 7 大高频场景：printf '{"days":7}' | bb.sh POST /v1/scenarios/wx-10w
+# - 13 平台单链/口令拆稿与扒逐字稿：printf '{"url":"...","include_transcript":true}' | bb.sh POST /v1/parse/url
+# - 13 平台批量并发解析（≤10条）：printf '{"urls":["..."],"include_transcript":true}' | bb.sh POST /v1/parse/batch
+# - 0 积分记灵感 / 改灵感：bb.sh POST /v1/topics < inspiration.json | bb.sh PATCH /v1/topics/123 < edit.json
+# - 存量 GET 查询：bb.sh '/v1/path?query'
+# 环境变量：BAOBAO_DATA_API_KEY（兼容 BAOBAO_API_KEY / MONAO_API_KEY）
 set -euo pipefail
 
 fail() {
@@ -10,27 +13,36 @@ fail() {
   exit 2
 }
 
-KEY="${BAOBAO_DATA_API_KEY:-${MONAO_API_KEY:-}}"
+KEY="${BAOBAO_DATA_API_KEY:-${BAOBAO_API_KEY:-${MONAO_API_KEY:-}}}"
 BASE="${BAOBAO_DATA_BASE:-https://data.inkgai.com}"
 if [ -z "$KEY" ]; then
-  fail NO_KEY '未配置 BAOBAO_DATA_API_KEY，请到 https://sso.inkgai.com/home/apikey 获取后 export'
+  fail NO_KEY '未配置 BAOBAO_DATA_API_KEY，请到 https://sso.inkgai.com/home/apikey 获取 ak_ 开头密钥后 export'
 fi
 if [[ "$KEY" =~ [[:cntrl:]] ]]; then
   fail BAD_KEY 'API Key 不得包含控制字符'
 fi
 
 METHOD=GET
+SCENARIO_WRITE=0
+TIMEOUT_SEC=30
 if [ "$#" -eq 1 ]; then
   TARGET="$1"
 elif [ "$#" -eq 2 ] && [ "$1" = POST ] && [ "$2" = /v1/topics ]; then
   METHOD=POST
   TARGET="$2"
+elif [ "$#" -eq 2 ] && [ "$1" = POST ] && [[ "$2" =~ ^/v1/(scenarios/(wx-10w|wx-hot|toutiao-hot|xhs-viral|rising-hotspots|short-video-virals|viral-motifs|extract-url|extract-batch|benchmark-accounts|inspirations|quota)|parse/(url|batch))$ ]]; then
+  METHOD=POST
+  SCENARIO_WRITE=1
+  TARGET="$2"
+  if [[ "$2" =~ ^/v1/(parse/(url|batch)|scenarios/extract-(url|batch))$ ]]; then
+    TIMEOUT_SEC=65
+  fi
 elif [ "$#" -eq 2 ] && [ "$1" = PATCH ] && [[ "$2" =~ ^/v1/topics/([1-9][0-9]{0,15})$ ]] \
   && [ "${BASH_REMATCH[1]}" -le 9007199254740991 ]; then
   METHOD=PATCH
   TARGET="$2"
 else
-  fail BAD_ARGS '用法：bb.sh /v1/path?query；记录灵感：bb.sh POST /v1/topics；修改灵感：bb.sh PATCH /v1/topics/正整数；写入 JSON 由 stdin 提供'
+  fail BAD_ARGS '用法：场景调用 bb.sh POST /v1/scenarios/<slug>；地址解析 bb.sh POST /v1/parse/url 或 /v1/parse/batch；记灵感 bb.sh POST /v1/topics；改灵感 bb.sh PATCH /v1/topics/正整数；GET 查询 bb.sh /v1/path?query'
 fi
 
 # URL 路径不接受转义、点段、反斜线或其他可改变路由/目标的字符。
@@ -40,7 +52,7 @@ if [[ ! "$ROUTE" =~ ^/v1/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*/?$ ]] \
   fail BAD_ARGS '仅支持安全的 /v1/ 路径；查询值须 URL 编码'
 fi
 
-# 不把 Key 发往任意环境地址。保留带端口的 loopback 地址用于本地假服务器验证。
+# 不把 Key 发往任意外部地址。保留带端口的 loopback 地址用于本地离线测试验证。
 BASE="${BASE%/}"
 if [ "$BASE" != https://data.inkgai.com ]; then
   if [[ "$BASE" =~ ^http://(127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})$ ]]; then
@@ -53,20 +65,23 @@ if [ "$BASE" != https://data.inkgai.com ]; then
   fi
 fi
 
-CURL_ARGS=(--disable --globoff --silent --show-error --max-time 30 --retry 0
+CURL_ARGS=(--disable --globoff --silent --show-error --max-time "$TIMEOUT_SEC" --retry 0
   --proto '=http,https' --noproxy 'localhost,127.0.0.1,::1'
   --header "X-API-KEY: $KEY" --header 'Accept: application/json')
 
 if [ "$METHOD" = POST ] || [ "$METHOD" = PATCH ]; then
   if ! command -v jq >/dev/null 2>&1; then
-    fail MISSING_DEPENDENCY '记录或修改灵感需要 jq 验证 JSON'
+    fail MISSING_DEPENDENCY 'POST / PATCH 调用需要 jq 校验 JSON 输入'
   fi
   # 读到 EOF 保留所有换行；原始 NUL 不是合法 JSON，拒绝以免被 Bash 静默丢弃。
   BODY=
   if IFS= read -r -d '' BODY; then
     fail BAD_BODY 'JSON 不得包含原始 NUL 字节'
   fi
-  if [ "$METHOD" = POST ]; then
+  if [ "$SCENARIO_WRITE" -eq 1 ]; then
+    VALIDATOR='length == 1 and (.[0] | type == "object")'
+    BODY_ERROR='场景与地址解析参数须为单份 JSON 对象'
+  elif [ "$METHOD" = POST ]; then
     VALIDATOR='
     length == 1 and (.[0] |
       type == "object" and ((keys - ["body", "tags"]) | length == 0) and
@@ -104,7 +119,6 @@ else
   if [[ ! "$REQUEST_ID" =~ ^[A-Za-z0-9_-]{8,128}$ ]]; then
     fail BAD_ARGS 'BAOBAO_DATA_REQUEST_ID 须为 8–128 位 ASCII 字母、数字、下划线或短横线'
   fi
-  # 记录非密钥的请求编号；结果未知时，可人工用同一编号和同一路径恢复，绝不自动重试。
   printf 'Idempotency-Key: %s\n' "$REQUEST_ID" >&2
   curl "${CURL_ARGS[@]}" --get --header "Idempotency-Key: $REQUEST_ID" --url "$BASE$TARGET"
 fi
